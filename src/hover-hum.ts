@@ -37,10 +37,13 @@ function voiceOf(seed: number, size: number) {
   };
 }
 
+import { runningContext } from "./audio";
+
 export function createHoverHum() {
   let c: AudioContext | null = null;
   let gain: GainNode | null = null;
   let lp: BiquadFilterNode | null = null;
+  // (the library's one audio context, unlocked by the visitor's first gesture: a hum is made under a pointer that moves, which is no gesture, so a context made here would never run in Safari; it is never closed, the hum is cut by disconnecting it)
   let panner: StereoPannerNode | null = null;
   let closeTimer = 0;
   let oscs: OscillatorNode[] = [];
@@ -53,7 +56,6 @@ export function createHoverHum() {
   let seededSize = -1;
   let tone = 1;
   let prev = 0;
-  const allowed = () => (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive !== false;
   const close = () => {
     window.clearTimeout(closeTimer);
     oscs.forEach((o) => {
@@ -64,19 +66,20 @@ export function createHoverHum() {
       }
     });
     oscs = [];
-    const x = c;
+    try {
+      panner?.disconnect();
+    } catch {
+      /* (nothing connected) */
+    }
     c = null;
     gain = lp = panner = upperGain = duck = swell = voiceA = voiceB = null;
     seeded = -1;
     seededSize = -1;
     prev = 0;
-    if (x && x.state !== "closed") x.close().catch(() => {});
   };
   const open = () => {
-    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AC || !allowed()) return false;
-    c = new AC();
-    void c.resume().catch(() => {});
+    c = runningContext();
+    if (!c) return false;
     gain = c.createGain();
     gain.gain.value = 0;
     lp = c.createBiquadFilter();
@@ -129,7 +132,8 @@ export function createHoverHum() {
       if (!c && !open()) return;
       if (!c || !gain || !lp || !panner) return;
       const t = c.currentTime;
-      if (c.state === "suspended") void c.resume().catch(() => {});
+      // (a context that went away under the hum, to `interrupted` or closed: let the hum go, the next neon makes a new one)
+      if (c.state !== "running") return close();
       if (seed !== null && pan !== null && (seed !== seeded || size !== seededSize)) {
         // (another neon: its own voice; the first time the pitch is set at once, after that it glides, so that moving across the blocks does not click)
         const vc = voiceOf(seed, size);

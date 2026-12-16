@@ -1,7 +1,7 @@
 import { defineConfig } from "tsup";
 
 export default defineConfig({
-  entry: { index: "src/index.ts", react: "src/react.tsx", layout: "src/pure.ts" },
+  entry: { index: "src/index.ts", react: "src/react.tsx", layout: "src/pure.ts", audio: "src/audio.ts" },
   format: ["esm"],
   dts: true,
   splitting: true,

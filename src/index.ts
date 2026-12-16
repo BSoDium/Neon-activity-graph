@@ -6,6 +6,7 @@ import { cling } from "./sound";
 import { layoutGraph } from "./layout";
 import { predictBounds, shiftsFromLayers, tallestOfLayers } from "./view";
 import type { ActivityGraph, ContentBounds, GraphData, GraphOptions } from "./types";
+import { armAudio } from "./audio";
 
 /**
  * Draws the graph into `container` (give it a size: the picture fills it; with `strips: 4`, an aspect of about 0.8). three.js is loaded on demand from the host's dependencies.
@@ -17,6 +18,8 @@ import type { ActivityGraph, ContentBounds, GraphData, GraphOptions } from "./ty
  * ```
  */
 export function createActivityGraph(container: HTMLElement, options: GraphOptions): ActivityGraph {
+  // (Safari lets a page make sound only from inside a gesture: the listener that waits for the first one is there from the start)
+  if (options.sound !== false) armAudio();
   const state = { theme: options.theme ?? "auto" };
   let opts = options;
   // (the strips of a narrow page are moved by the weight of their days, which the scene knows from the data: the place-holder and the predicted bounds are given the same, when the data is there, so that they are where the scene will be)
@@ -126,6 +129,7 @@ export function createActivityGraph(container: HTMLElement, options: GraphOption
 }
 
 export * from "./pure";
+export { armAudio } from "./audio";
 export { createHoverOverlay } from "./overlay";
 export type { HoverOverlay, OverlayOptions } from "./overlay";
 export { createAttribution, resolveAttribution, ATTRIBUTION_HREF } from "./attribution";

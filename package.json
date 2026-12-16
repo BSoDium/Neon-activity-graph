@@ -24,7 +24,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./react": "./src/react.tsx",
-    "./layout": "./src/pure.ts"
+    "./layout": "./src/pure.ts",
+    "./audio": "./src/audio.ts"
   },
   "publishConfig": {
     "access": "public"
@@ -86,6 +87,10 @@
     "./layout": {
       "types": "./dist/layout.d.ts",
       "default": "./dist/layout.js"
+    },
+    "./audio": {
+      "types": "./dist/audio.d.ts",
+      "default": "./dist/audio.js"
     }
   }
 }

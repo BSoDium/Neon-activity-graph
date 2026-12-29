@@ -5,6 +5,8 @@
  *
  * This module only decides the levels (0 to 1, one per block, as a function of time) and the sound; what a level does to the picture is the scene's business (`apply`).
  */
+import { awaitContext } from "./audio";
+
 export interface NeonBlock {
   /** Where the block is on the ground (world units, x across, z in depth), to put it in an area. */
   x: number;
@@ -147,17 +149,20 @@ export function createNeon({ blocks, apply, done, sound, fps = NEON_FPS, wobbleF
   // `outputLatency` later (the speakers, the Bluetooth link). So a sound for P is scheduled at P + the frame's delay - the output latency, on the audio clock (the two clocks are tied at the moment of scheduling).
   const FRAME_LAG = 25;
   const audioTime = (c: AudioContext, perfStart: number) => c.currentTime - (performance.now() - perfStart) / 1000 + FRAME_LAG / 1000 - (c.outputLatency || c.baseLatency || 0);
-  // (a browser that has not let the page make sound yet leaves the context suspended for ever: then nothing waits for it)
-  const mayWait = () => (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive !== false;
+  // (the context is the library's one (`audio.ts`), unlocked by the visitor's first gesture, and never closed here: the sound of this start-up is cut by disconnecting its output)
   let ctx: AudioContext | null = null;
+  let out: AudioNode | null = null;
   let closeTimer = 0;
   const closeSound = () => {
     window.clearTimeout(closeTimer);
     document.removeEventListener("visibilitychange", onVisibility);
-    const c = ctx;
     ctx = null;
-    // (a context that is closed already refuses to close again: nothing to do then)
-    if (c && c.state !== "closed") c.close().catch(() => {});
+    try {
+      out?.disconnect();
+    } catch {
+      /* (nothing connected) */
+    }
+    out = null;
   };
   // (the sound was scheduled in one go against the audio clock, and a tab that is not in view stops the picture's clock: when the tab goes out of view the sound goes too)
   const onVisibility = () => {
@@ -165,19 +170,9 @@ export function createNeon({ blocks, apply, done, sound, fps = NEON_FPS, wobbleF
   };
   // The context, ready before the start-up's clock starts (so that no sound of the first moments is late): null when there is to be no sound, or the browser does not let the page make one yet.
   const prepare = async (): Promise<AudioContext | null> => {
-    if (!sound || typeof AudioContext === "undefined" || document.hidden || !mayWait()) return null;
-    let c: AudioContext;
-    try {
-      c = new AudioContext();
-      await Promise.race([c.resume(), new Promise((r) => setTimeout(r, 300))]);
-    } catch {
-      return null;
-    }
-    if (c.state !== "running" || document.hidden) {
-      c.close().catch(() => {});
-      return null;
-    }
-    return c;
+    if (!sound || document.hidden) return null;
+    const c = await awaitContext();
+    return c && !document.hidden ? c : null;
   };
   const schedule = (c: AudioContext) => {
     ctx = c;
@@ -186,6 +181,7 @@ export function createNeon({ blocks, apply, done, sound, fps = NEON_FPS, wobbleF
     master.gain.value = 0.5;
     const limiter = c.createDynamicsCompressor();
     master.connect(limiter).connect(c.destination);
+    out = limiter;
     // The ballast's hum: one low tone (100 Hz, the mains' second harmonic, a sawtooth with its edges taken off) that follows how much of the tubes are lit, and that dies away slowly once the last one has settled.
     const lit: number[] = [];
     for (let ms = 0; ms <= end + 200; ms += 25) {
@@ -262,7 +258,7 @@ export function createNeon({ blocks, apply, done, sound, fps = NEON_FPS, wobbleF
   // higher one. Completely random, never the same twice, and no change to the picture once it is over. ---
   let idleTimer = 0;
   let idleRaf = 0;
-  let idleCtx: AudioContext | null = null;
+  let idleOut: AudioNode | null = null;
   let idleClose = 0;
   let idleOn = false;
   let idleSince = 0;
@@ -326,32 +322,29 @@ export function createNeon({ blocks, apply, done, sound, fps = NEON_FPS, wobbleF
     window.clearTimeout(idleTimer);
     window.clearTimeout(idleClose);
     cancelAnimationFrame(idleRaf);
-    const c = idleCtx;
-    idleCtx = null;
-    if (c && c.state !== "closed") c.close().catch(() => {});
+    cutIdle();
+  };
+  const cutIdle = () => {
+    try {
+      idleOut?.disconnect();
+    } catch {
+      /* (nothing connected) */
+    }
+    idleOut = null;
   };
   // (the context first, and the flicker's picture only starts when it is ready, so that the first sound is not late; null: silent, and the picture does not wait)
   const idleContext = async (): Promise<AudioContext | null> => {
-    if (!sound || typeof AudioContext === "undefined" || !mayWait()) return null;
-    let c: AudioContext;
-    try {
-      c = new AudioContext();
-      await Promise.race([c.resume(), new Promise((r) => setTimeout(r, 300))]);
-    } catch {
-      return null;
-    }
-    // (not allowed to make sound yet)
-    if (c.state !== "running" || !idleOn) {
-      c.close().catch(() => {});
-      return null;
-    }
-    return c;
+    if (!sound) return null;
+    // (null while the browser has not let the page make sound yet)
+    const c = await awaitContext();
+    return c && idleOn ? c : null;
   };
   const idleSound = (c: AudioContext, edges: { at: number; on: boolean; level: number }[], pan: number, perfStart: number) => {
-    idleCtx = c;
     const master = c.createGain();
     master.gain.value = 0.5;
-    master.connect(c.createDynamicsCompressor()).connect(c.destination);
+    const limiter = c.createDynamicsCompressor();
+    master.connect(limiter).connect(c.destination);
+    idleOut = limiter;
     // (every time the tube goes out, a lower bell; every time it lights, a higher one)
     const base = audioTime(c, perfStart);
     // (one pitch for going out and one for lighting, the same each time it happens in this flicker: it is the one tube, going out and on again)
@@ -359,11 +352,7 @@ export function createNeon({ blocks, apply, done, sound, fps = NEON_FPS, wobbleF
     const onHz = 2700 + idleRandom() * 350;
     edges.forEach((e) => bell(c, master, base + e.at / 1000, e.on ? onHz : outHz, pan, e.level));
     window.clearTimeout(idleClose);
-    idleClose = window.setTimeout(() => {
-      const x = idleCtx;
-      idleCtx = null;
-      if (x && x.state !== "closed") x.close().catch(() => {});
-    }, (edges[edges.length - 1]?.at ?? 0) + 1500);
+    idleClose = window.setTimeout(cutIdle, (edges[edges.length - 1]?.at ?? 0) + 1500);
   };
   const flicker = () => {
     // (the wait to the next: from 3 to 20 s right after the start-up, more often short than long, and it stretches the longer the sign has been on, e^(t/45 s): about 7 times at 1.5 minutes, 55 times at 3: after a few minutes, hardly ever)
@@ -401,10 +390,7 @@ export function createNeon({ blocks, apply, done, sound, fps = NEON_FPS, wobbleF
     edges.push({ at: onAt, on: true, level: 0.8 });
     const play = async () => {
     const c = await idleContext();
-    if (!idleOn) {
-      c?.close().catch(() => {});
-      return;
-    }
+    if (!idleOn) return;
     const t0 = performance.now();
     if (c) idleSound(c, edges, blocks[first]!.pan, t0);
     let last = -1;
@@ -496,10 +482,7 @@ export function createNeon({ blocks, apply, done, sound, fps = NEON_FPS, wobbleF
       document.addEventListener("visibilitychange", onVisibility);
       // (the clock starts when the sound is ready, a few ms later at most: the picture and the sound start together)
       void prepare().then((c) => {
-        if (!running || raf) {
-          c?.close().catch(() => {});
-          return;
-        }
+        if (!running || raf) return;
         last = -1;
         t0 = performance.now();
         if (c) schedule(c);

@@ -194,6 +194,8 @@ All sound is synthesised with Web Audio; there are no files.
 
 Sound plays only once the browser lets the page make it (after the visitor has interacted with the page), and only while the graph is on screen and the tab visible. The light theme is silent: its tubes are off. `sound: false` turns it all off.
 
+The library keeps one audio context for the page. Chrome starts it once the visitor has been active on the page; Safari only honours a gesture (`pointerdown`, `click`, `keydown`, `touchend`; not a mouse move) made while the context is being resumed, so the library listens for the first one from the moment a graph is made and unlocks the context in it. Until then a start-up is silent, and a visitor who lands on the page and only hovers hears nothing in Safari until their first click or key press. To catch an earlier gesture (a click on the link that led here, in a single-page app), call `armAudio()` at app start. Import it from `neon-activity-graph/audio` (a few hundred bytes, no three.js), so that the app's shell can arm it without loading the graph: the first tap on iOS is usually made on another page, before the graph's chunk has loaded.
+
 ## Accessibility
 
 - The container is a `group` with an accessible name (`label`).
